@@ -12,9 +12,9 @@
     "lint": "turbo lint",
     "test": "turbo test",
     "backend:dev": "turbo dev --filter=@dtc/backend",
-    "backend:migrate": "npm --prefix apps/backend exec medusa db:migrate",
-    "backend:user": "npm --prefix apps/backend exec medusa user",
-    "backend:seed-demo": "npm --prefix apps/backend exec medusa exec ./src/scripts/seed-demo-products.ts"
+    "backend:migrate": "npm exec -w @dtc/backend -- medusa db:migrate",
+    "backend:user": "npm exec -w @dtc/backend -- medusa user",
+    "backend:seed-demo": "npm exec -w @dtc/backend -- medusa exec ./src/scripts/seed-demo-products.ts"
   },
   "pnpm": {
     "overrides": {
