@@ -20,7 +20,7 @@ Vừa khởi tạo khung project (bootstrap xong). Chưa có tính năng nào đ
 - Code style không thống nhất: AGENTS.md ghi "không `;`, nháy kép", nhưng `middlewares.ts`, `api/docs/*` dùng nháy đơn, còn `search/`, `lib/`, `migration-scripts/` có `;`. Chuẩn chính thức? Có thêm Prettier config không?
 - `REDIS_URL` có trong `.env.template` nhưng `medusa-config.ts` chưa dùng. Có dùng Redis không?
 - Chưa thấy cấu hình payment, fulfillment, notification, file provider. Dùng nhà cung cấp nào?
-- Storefront (`apps/storefront`) chưa có; kế hoạch cụ thể?
+- UI là repo riêng `D:\dev\nep-homepage` (React + Vite, :5173), không nằm trong monorepo này. Mới nối thật phần sản phẩm; giỏ hàng/auth/checkout còn mock. Hướng dẫn nối: `docs/API-INTEGRATION.md`. Đã làm (2026-11-29): API đổi mật khẩu/newsletter/liên hệ (module `engagement`, đã migrate), subscriber mail reset mật khẩu, script seed `src/scripts/seed-nep-store.ts` (đã chạy trên DB dev: region VND, vận chuyển, 8 sản phẩm, NEP10/CHAO50), 23 integration test đạt. Còn lại: restart backend để nạp module mới + đồng bộ search index; provider email thật (hiện chỉ log); MoMo/thẻ cần provider tuỳ biến; review/wishlist (docs mục 11.4-11.5); ảnh sản phẩm; session UI đã tạo customer/cart/2 đơn test trong DB dev.
 - `apps/backend/.env.template` có thay đổi chưa commit (chỉ khác line ending LF/CRLF): commit hay hoàn tác?
 - `src/search/product.ts` có TODO: price list, link sales channel, category batch link chưa bắn event nên index có thể lệch dữ liệu.
 - Các file bootstrap (CLAUDE.md, docs/, .gitignore) chưa được commit.
