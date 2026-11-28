@@ -1,5 +1,6 @@
 import {
   createApiKeysWorkflow,
+  createUserAccountWorkflow,
   linkSalesChannelsToApiKeyWorkflow,
 } from "@medusajs/medusa/core-flows"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
@@ -207,6 +208,86 @@ medusaIntegrationTestRunner({
       expect(done.status).toBe(200)
       expect(done.data.type).toBe("order")
       expect(done.data.order.total).toBe(890000 + 55000)
+    })
+
+    describe("payment confirmation in the Admin", () => {
+      let adminHeaders: Record<string, string>
+
+      const placeCodOrder = async (metadata: object) => {
+        const cartId = await newCart(HCM, [{ variant: variantOf("tee-tang-hai", "Xanh nhớt", "M"), quantity: 1 }])
+        await call("post", `/store/carts/${cartId}`, { metadata })
+        const standard = (await shippingOptions(cartId)).find((o) => o.name === "Giao tiêu chuẩn")
+        await call("post", `/store/carts/${cartId}/shipping-methods`, { option_id: standard.id })
+        const collection = await call("post", "/store/payment-collections", { cart_id: cartId })
+        await call("post", `/store/payment-collections/${collection.data.payment_collection.id}/payment-sessions`, {
+          provider_id: "pp_system_default",
+        })
+        const done = await call("post", `/store/carts/${cartId}/complete`)
+        expect(done.data.type).toBe("order")
+        return done.data.order.id as string
+      }
+
+      const adminOrder = async (orderId: string) =>
+        (
+          await api.get(
+            `/admin/orders/${orderId}?fields=+payment_status,*payment_collections.payments`,
+            { headers: adminHeaders },
+          )
+        ).data.order
+
+      beforeAll(async () => {
+        const email = "admin@example.com"
+        const password = "admin-password"
+        const registered = await api.post("/auth/user/emailpass/register", { email, password })
+        const payload = JSON.parse(Buffer.from(registered.data.token.split(".")[1], "base64url").toString())
+        await createUserAccountWorkflow(getContainer()).run({
+          input: { authIdentityId: payload.auth_identity_id, userData: { email } },
+        })
+        const login = await api.post("/auth/user/emailpass", { email, password })
+        adminHeaders = { authorization: `Bearer ${login.data.token}` }
+      })
+
+      it("keeps the chosen payment method on the order", async () => {
+        const orderId = await placeCodOrder({ payment_method: "bank" })
+        expect((await adminOrder(orderId)).metadata.payment_method).toBe("bank")
+      })
+
+      it("leaves a cash-on-delivery or bank transfer order unpaid until the merchant confirms", async () => {
+        const order = await adminOrder(await placeCodOrder({ payment_method: "cod" }))
+        expect(order.payment_status).not.toBe("captured")
+        expect(order.payment_collections[0].payments).toHaveLength(1)
+      })
+
+      it("marks the order paid when the merchant captures the payment", async () => {
+        const orderId = await placeCodOrder({ payment_method: "bank" })
+        const paymentId = (await adminOrder(orderId)).payment_collections[0].payments[0].id
+
+        const captured = await api
+          .post(`/admin/payments/${paymentId}/capture`, {}, { headers: adminHeaders })
+          .catch((err) => err.response)
+        expect(captured.status).toBe(200)
+        expect((await adminOrder(orderId)).payment_status).toBe("captured")
+      })
+
+      it("refunds a captured payment, partly then fully", async () => {
+        const orderId = await placeCodOrder({ payment_method: "cod" })
+        const order = await adminOrder(orderId)
+        const paymentId = order.payment_collections[0].payments[0].id
+        await api.post(`/admin/payments/${paymentId}/capture`, {}, { headers: adminHeaders })
+
+        const refund = await api
+          .post(`/admin/payments/${paymentId}/refund`, { amount: 100000 }, { headers: adminHeaders })
+          .catch((err) => err.response)
+        expect(refund.status).toBe(200)
+        expect((await adminOrder(orderId)).payment_status).toBe("partially_refunded")
+
+        // 365.000 item + 30.000 standard shipping = 395.000 captured; 100.000 already refunded.
+        const rest = await api
+          .post(`/admin/payments/${paymentId}/refund`, { amount: order.total - 100000 }, { headers: adminHeaders })
+          .catch((err) => err.response)
+        expect(rest.status).toBe(200)
+        expect((await adminOrder(orderId)).payment_status).toBe("refunded")
+      })
     })
 
     it("mails a storefront reset link to a customer who forgot the password", async () => {

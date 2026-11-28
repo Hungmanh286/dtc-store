@@ -47,6 +47,7 @@ const FULFILLMENT_SET_NAME = "Kho NẾP Sài Gòn delivery"
 const HCM = "TP. Hồ Chí Minh"
 const FREE_SHIPPING_FROM = 999000
 const DEFAULT_STOCK = 30
+const INGEST_CHUNK_SIZE = 25
 
 const CATEGORIES = [
   { name: "Áo thun", handle: "ao-thun" },
@@ -716,6 +717,19 @@ export default async function seedNepStore({ container }: ExecArgs) {
     await createPromotionsWorkflow(container).run({ input: { promotionsData: promotions } })
     logger.info(`Created ${promotions.length} promotion(s).`)
   }
+
+  // `product.created` is handled asynchronously on the local event bus, so this
+  // short-lived process can exit before every product reaches the search index.
+  // Replaying the ingestion here is awaited, and it upserts, so it is safe to repeat.
+  const { data: allProducts } = await query.graph({ entity: "product", fields: ["id"] })
+  const search = container.resolve(Modules.SEARCH)
+  for (let start = 0; start < allProducts.length; start += INGEST_CHUNK_SIZE) {
+    await search.ingest({
+      name: "product.created",
+      data: allProducts.slice(start, start + INGEST_CHUNK_SIZE).map((product) => ({ id: product.id })),
+    } as never)
+  }
+  logger.info(`Search index caught up for ${allProducts.length} product(s).`)
 
   logger.info("NEP store seed finished.")
 }

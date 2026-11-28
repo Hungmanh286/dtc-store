@@ -119,7 +119,7 @@ Hạn chế quan trọng:
   khởi động sau → làm trong plan mode.
 - Index **không có** `popularity`, `rating`, `gender`, nên sắp xếp "bán chạy", lọc giới tính hiện chưa làm được bằng route này
   (UI đang lấy từ `metadata`). Muốn có thì thêm field vào `src/search/product.ts`.
-- Tìm kiếm **không dấu** tiếng Việt (`"ao khoac"` ↔ `"áo khoác"`): **chưa kiểm chứng**, phụ thuộc engine tìm kiếm đang dùng. Cần thử với dữ liệu thật.
+- Tìm kiếm tiếng Việt: **đã kiểm chứng** trên dữ liệu NEP, tìm có dấu và không dấu cho cùng kết quả (`áo gió` và `ao gio` đều ra 2 sản phẩm; `Chợ Đêm` và `cho dem` đều ra `tee-cho-dem`), và lọc `option_values: ["Color:Đen nhám"]` chạy đúng với giá trị có dấu. Khi tự thử bằng `curl` trên Windows Git Bash, ký tự tiếng Việt bị hỏng qua shell và cho kết quả 0 sai: hãy thử bằng Node hoặc trình duyệt.
 - Index có thể lệch dữ liệu khi sửa price list / liên kết sales channel (các TODO trong `product.ts`).
 
 ---
@@ -403,7 +403,7 @@ Chạy một lần (idempotent: chạy lại không tạo trùng, mọi bước 
 ```
 cd apps/backend && npx medusa exec ./src/scripts/seed-nep-store.ts
 ```
-Sau khi seed, **restart backend** để chỉ mục tìm kiếm (`/store/search`) đồng bộ sản phẩm mới. Các route `/store/products` dùng được ngay.
+Seed tự nạp sản phẩm vào chỉ mục tìm kiếm (`/store/search`) ở bước cuối (không cần restart). Lý do: sự kiện `product.created` được xử lý bất đồng bộ nên tiến trình `medusa exec` có thể thoát trước khi nạp xong; lần đầu chạy seed trên DB dev chỉ có 1 trong 8 sản phẩm vào chỉ mục.
 
 | Hạng mục | Giá trị |
 |---|---|
@@ -433,3 +433,41 @@ hiện khi địa chỉ là TP. Hồ Chí Minh, free ship ≥ 999.000₫, NEP10 
   - `CHAO50` không có giới hạn này, áp được cả khi giỏ chưa có email.
 - Nội dung sản phẩm (tên phụ, mô tả, chất liệu, giá, đánh giá, tồn kho) là **dữ liệu mẫu** để UI có gì hiển thị: sửa trong Admin.
   Sản phẩm **chưa có ảnh**; UI dùng ảnh placeholder cho tới khi bạn tải ảnh lên.
+
+---
+
+## 13. Thanh toán: hiện trạng và việc còn lại
+
+### Đang chạy được: COD và chuyển khoản
+Cả hai dùng chung provider có sẵn `pp_system_default` (không gọi cổng thanh toán nào). UI phân biệt hai cách bằng
+`cart.metadata.payment_method` (`"cod"` | `"bank"`); Medusa chép metadata này sang đơn hàng. Đã kiểm chứng bằng test tích hợp:
+- `GET /store/payment-providers?region_id=<vnd>` trả `pp_system_default`.
+- Luồng khách: cập nhật giỏ (có `metadata.payment_method`) → `payment-collections` → `payment-sessions` (`pp_system_default`) → `complete`.
+- Sau khi đặt, đơn **chưa được tính là đã thu tiền** (`payment_status` khác `captured`) và có đúng 1 payment.
+- **Chủ shop xác nhận đã nhận tiền** bằng cách capture payment của đơn trong Admin (API: `POST /admin/payments/{id}/capture`):
+  `payment_status` chuyển thành `captured`. Với chuyển khoản, đây là bước đối chiếu sao kê; với COD là khi shipper nộp tiền.
+- Hoàn tiền: `POST /admin/payments/{id}/refund` với `amount`; hoàn một phần cho `partially_refunded`, hoàn đủ số đã thu cho `refunded`.
+- Admin xem cách thanh toán khách chọn trong **metadata của đơn** (`payment_method`); Admin mặc định không hiển thị trường này nổi bật,
+  cả hai đơn đều ghi provider là "system default".
+
+### Thông tin tài khoản nhận chuyển khoản
+UI hiện **ghi cứng** ngân hàng, số tài khoản, chủ tài khoản trong `src/pages/OrderSuccessPage.jsx` (trông là giá trị mẫu). Số tài khoản
+thật là dữ liệu của chủ shop nên backend **không tự đặt giá trị**. Đề xuất theo quy ước của project (chính sách lưu trong `metadata` của region):
+chủ shop vào **Admin → Settings → Regions → Việt Nam → Metadata** và thêm 4 khoá sau, UI đọc từ region (đã được tải sẵn ở `/store/regions`):
+
+| Khoá | Ví dụ |
+|---|---|
+| `bank_transfer_bank_name` | tên ngân hàng |
+| `bank_transfer_branch` | chi nhánh |
+| `bank_transfer_account_number` | số tài khoản |
+| `bank_transfer_account_name` | chủ tài khoản |
+
+Không thể gieo sẵn các khoá rỗng bằng seed: Medusa coi giá trị chuỗi rỗng trong metadata là "xoá khoá". Vì vậy UI nên hiện khối
+"Thông tin chuyển khoản" chỉ khi đủ các khoá, và nội dung chuyển khoản dùng mã đơn như hiện nay.
+
+### Chưa làm: MoMo và thẻ Visa/Mastercard
+Hai cách này không có trong UI hiện tại (UI chỉ liệt kê cách nào backend có provider). Để làm cần các quyết định và dữ liệu mà backend không tự có:
+- Chọn cổng thanh toán (MoMo, VNPay, ZaloPay, PayOS... hoặc Stripe/Adyen, vốn đã có sẵn gói trong `node_modules`) và **tài khoản merchant + khoá bí mật** (đặt vào `.env`, không commit).
+- Viết Payment Provider tuỳ biến trong `src/modules/` (tạo giao dịch, nhận kết quả qua webhook `POST /hooks/payment/<provider>`, xác minh chữ ký), kèm trang thanh toán/redirect phía UI.
+- Cần URL công khai cho webhook (khi thử ở máy dev phải dùng tunnel).
+Đây là phần cần cân nhắc riêng vì liên quan tiền thật và dependency mới.
